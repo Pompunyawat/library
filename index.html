@@ -1,0 +1,671 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ห้องสมุดต้นไม้</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { overflow: hidden; background: #0a1a0a; font-family: 'Georgia', serif; user-select: none; }
+  #canvas-container { width: 100vw; height: 100vh; position: relative; cursor: grab; }
+  #canvas-container.dragging { cursor: grabbing; }
+  canvas { display: block; }
+
+  #crosshair {
+    position: fixed; top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+    width: 16px; height: 16px;
+    pointer-events: none; z-index: 10;
+  }
+  #crosshair::before, #crosshair::after {
+    content: ''; position: absolute;
+    background: rgba(180,230,150,0.85); border-radius: 2px;
+  }
+  #crosshair::before { width: 2px; height: 100%; top: 0; left: 50%; transform: translateX(-50%); }
+  #crosshair::after  { width: 100%; height: 2px; top: 50%; left: 0; transform: translateY(-50%); }
+
+  /* ── UI Panel ── */
+  #ui-panel {
+    position: fixed; top: 14px; right: 14px;
+    width: 270px; z-index: 100;
+    background: rgba(8,22,8,0.90);
+    border: 1px solid rgba(120,200,80,0.30);
+    border-radius: 14px;
+    backdrop-filter: blur(12px);
+    padding: 16px;
+    box-shadow: 0 0 30px rgba(60,160,60,0.12);
+    transition: opacity 0.3s, transform 0.3s;
+  }
+  #ui-panel.hidden { opacity: 0; pointer-events: none; transform: translateX(20px); }
+  #ui-panel h2 { color: #a8e06a; font-size: 15px; letter-spacing: 2px; text-align: center; margin-bottom: 4px; text-shadow: 0 0 10px rgba(120,220,80,0.5); }
+  #ui-panel .subtitle { color: rgba(140,200,100,0.55); font-size: 10px; text-align: center; margin-bottom: 14px; letter-spacing: 1px; }
+  .section-title { color: rgba(160,220,100,0.75); font-size: 10px; letter-spacing: 1.5px; margin-bottom: 6px; text-transform: uppercase; }
+  .upload-area {
+    border: 1.5px dashed rgba(120,200,80,0.35); border-radius: 10px;
+    padding: 14px 10px; text-align: center; cursor: pointer;
+    transition: all 0.25s; margin-bottom: 10px; background: rgba(60,120,30,0.07);
+  }
+  .upload-area:hover { border-color: rgba(140,230,80,0.65); background: rgba(60,150,30,0.14); }
+  .upload-area.drag-over { border-color: #a8e06a; background: rgba(80,180,40,0.18); }
+  .upload-icon { font-size: 22px; margin-bottom: 4px; }
+  .upload-text { color: rgba(160,220,100,0.8); font-size: 11px; }
+  .upload-hint { color: rgba(120,180,80,0.45); font-size: 9px; margin-top: 3px; }
+  #file-input { display: none; }
+  #preview-list { max-height: 130px; overflow-y: auto; margin-bottom: 12px; scrollbar-width: thin; scrollbar-color: rgba(100,180,60,0.35) transparent; }
+  .preview-item { display: flex; align-items: center; gap: 8px; padding: 5px 7px; border-radius: 7px; margin-bottom: 5px; background: rgba(40,80,20,0.28); border: 1px solid rgba(100,170,60,0.18); }
+  .preview-thumb { width: 30px; height: 30px; border-radius: 5px; object-fit: cover; border: 1px solid rgba(120,200,60,0.25); }
+  .preview-name { color: rgba(170,230,110,0.85); font-size: 10px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .preview-place-btn { background: rgba(80,160,40,0.28); border: 1px solid rgba(120,200,60,0.35); color: rgba(160,230,100,0.9); font-size: 9px; padding: 3px 7px; border-radius: 5px; cursor: pointer; transition: all 0.2s; }
+  .preview-place-btn:hover { background: rgba(100,180,50,0.45); }
+  .preview-place-btn.placed { background: rgba(40,120,20,0.45); color: #a8e06a; }
+  .ctrl-hint { color: rgba(120,190,80,0.6); font-size: 10px; line-height: 1.7; }
+  .ctrl-hint span { color: #a8e06a; font-family: monospace; }
+
+  /* ── On-screen joystick & buttons ── */
+  #joy-wrap {
+    position: fixed; bottom: 24px; left: 24px;
+    z-index: 200; display: flex; flex-direction: column; align-items: center; gap: 10px;
+  }
+  #joy-base {
+    width: 110px; height: 110px; border-radius: 50%;
+    background: rgba(10,30,10,0.7); border: 2px solid rgba(120,200,80,0.35);
+    position: relative; touch-action: none;
+  }
+  #joy-knob {
+    width: 44px; height: 44px; border-radius: 50%;
+    background: rgba(100,200,60,0.55); border: 2px solid rgba(160,240,100,0.7);
+    position: absolute; top: 50%; left: 50%;
+    transform: translate(-50%,-50%);
+    pointer-events: none;
+    transition: background 0.1s;
+  }
+  #action-btns { display: flex; gap: 8px; }
+  .act-btn {
+    width: 48px; height: 48px; border-radius: 50%;
+    background: rgba(10,30,10,0.75); border: 2px solid rgba(120,200,80,0.35);
+    color: rgba(160,230,100,0.9); font-size: 10px; font-family: 'Georgia', serif;
+    cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 1px; user-select: none; touch-action: none;
+  }
+  .act-btn:active { background: rgba(50,120,20,0.6); }
+  .act-btn .icon { font-size: 14px; line-height: 1; }
+
+  /* ── Panel toggle ── */
+  #panel-toggle {
+    position: fixed; top: 14px; right: 295px;
+    background: rgba(8,22,8,0.85); border: 1px solid rgba(100,180,60,0.3);
+    border-radius: 9px; padding: 7px 12px;
+    color: rgba(160,230,100,0.9); font-size: 11px; cursor: pointer; z-index: 101;
+    backdrop-filter: blur(8px); letter-spacing: 1px; transition: all 0.2s;
+  }
+  #panel-toggle:hover { background: rgba(20,50,10,0.95); }
+
+  /* ── Status bar ── */
+  #status-bar {
+    position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+    background: rgba(8,22,8,0.82); border: 1px solid rgba(100,180,60,0.25);
+    border-radius: 24px; padding: 6px 18px;
+    color: rgba(160,230,100,0.75); font-size: 11px; letter-spacing: 1px;
+    backdrop-filter: blur(8px); z-index: 100; pointer-events: none;
+    white-space: nowrap;
+  }
+
+  /* ── Intro overlay ── */
+  #lock-overlay {
+    position: fixed; inset: 0;
+    background: rgba(4,12,4,0.95);
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    z-index: 300; transition: opacity 0.5s;
+  }
+  #lock-overlay h1 { color: #a8e06a; font-size: 36px; text-shadow: 0 0 35px rgba(100,220,60,0.5); margin-bottom: 10px; letter-spacing: 4px; }
+  #lock-overlay p  { color: rgba(160,220,100,0.65); font-size: 13px; margin-bottom: 36px; letter-spacing: 2px; }
+  #enter-btn {
+    background: rgba(50,120,30,0.38); border: 1.5px solid rgba(120,220,60,0.45);
+    color: #c8f080; font-size: 14px; padding: 12px 36px; border-radius: 36px;
+    cursor: pointer; letter-spacing: 2px; transition: all 0.3s; font-family: 'Georgia', serif;
+  }
+  #enter-btn:hover { background: rgba(70,160,40,0.48); box-shadow: 0 0 28px rgba(100,220,60,0.28); transform: scale(1.04); }
+  .leaf-deco { font-size: 52px; margin-bottom: 16px; opacity: 0.85; }
+</style>
+</head>
+<body>
+
+<div id="lock-overlay">
+  <div class="leaf-deco">🌿</div>
+  <h1>ห้องสมุดต้นไม้</h1>
+  <p>สถานที่แห่งความรู้และธรรมชาติ</p>
+  <button id="enter-btn" onclick="enterLibrary()">✦ เข้าสู่ห้องสมุด ✦</button>
+</div>
+
+<div id="canvas-container"></div>
+<div id="crosshair"></div>
+
+<!-- On-screen joystick -->
+<div id="joy-wrap">
+  <div id="action-btns">
+    <div class="act-btn" id="btn-run"><div class="icon">⚡</div><div>วิ่ง</div></div>
+    <div class="act-btn" id="btn-jump"><div class="icon">↑</div><div>กระโดด</div></div>
+  </div>
+  <div id="joy-base"><div id="joy-knob"></div></div>
+</div>
+
+<!-- UI Panel -->
+<div id="ui-panel">
+  <h2>🌿 ห้องสมุดต้นไม้</h2>
+  <div class="subtitle">The Living Library</div>
+
+  <div class="section-title">📷 อัปโหลดภาพ</div>
+  <div class="upload-area" id="upload-area" onclick="document.getElementById('file-input').click()">
+    <div class="upload-icon">🖼️</div>
+    <div class="upload-text">คลิกหรือลากรูปภาพมาวาง</div>
+    <div class="upload-hint">PNG · JPG · WEBP</div>
+  </div>
+  <input type="file" id="file-input" accept="image/*" multiple onchange="handleFiles(this.files)">
+  <div id="preview-list"></div>
+
+  <div class="section-title">🎮 การควบคุม</div>
+  <div class="ctrl-hint">
+    <span>ลากเมาส์</span> บนพื้นที่ 3D — มองรอบ<br>
+    <span>W A S D</span> หรือ <span>Joystick</span> — เดิน<br>
+    <span>Space</span> หรือปุ่ม <span>↑</span> — กระโดด<br>
+    <span>Shift</span> หรือปุ่ม <span>⚡</span> — วิ่ง
+  </div>
+</div>
+
+<button id="panel-toggle" onclick="togglePanel()">◀ ซ่อน</button>
+<div id="status-bar">ลากเมาส์เพื่อมองรอบ • WASD หรือ Joystick เพื่อเดิน</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// ── GLOBALS ─────────────────────────────────────────────────────────────────
+let scene, camera, renderer, clock;
+let moveF=false,moveB=false,moveL=false,moveR=false,isRunning=false;
+let yaw=0,pitch=0,velocityY=0,onGround=true;
+let joyDX=0,joyDY=0;           // joystick axes  -1..1
+let isDragging=false,lastMouseX=0,lastMouseY=0;
+const SPEED=4,RUN_SPEED=8,GRAVITY=-18,JUMP=7,PLAYER_H=1.7;
+let uploadedImages=[],frameObjects=[];
+let panelVisible=true;
+const PI2=Math.PI*2;
+
+// ── CANVAS TEXTURE HELPERS ──────────────────────────────────────────────────
+function makeCanvasTexture(w,h,fn){
+  const c=document.createElement('canvas');c.width=w;c.height=h;
+  fn(c.getContext('2d'),w,h);return new THREE.CanvasTexture(c);
+}
+function woodTexture(dark=false){
+  return makeCanvasTexture(256,256,(ctx,w,h)=>{
+    ctx.fillStyle=dark?'#3d2010':'#6b3a1f';ctx.fillRect(0,0,w,h);
+    for(let i=0;i<40;i++){
+      const y=Math.random()*h;
+      ctx.beginPath();ctx.moveTo(0,y);
+      ctx.bezierCurveTo(w*0.3,y+Math.random()*8-4,w*0.7,y+Math.random()*8-4,w,y+Math.random()*6-3);
+      ctx.strokeStyle=`rgba(${dark?'20,8,0':'90,45,10'},${Math.random()*0.5+0.15})`;
+      ctx.lineWidth=Math.random()*1.5+0.3;ctx.stroke();
+    }
+  });
+}
+function barkTexture(){
+  return makeCanvasTexture(256,512,(ctx,w,h)=>{
+    ctx.fillStyle='#2c4a1a';ctx.fillRect(0,0,w,h);
+    for(let i=0;i<60;i++){
+      const y=Math.random()*h;
+      ctx.beginPath();ctx.moveTo(0,y);
+      for(let s=0;s<4;s++) ctx.lineTo((s+1)*(w/4)+Math.random()*20-10,y+Math.random()*30-15);
+      ctx.strokeStyle=`rgba(${Math.random()>0.5?'20,35,10':'60,90,20'},${Math.random()*0.6+0.2})`;
+      ctx.lineWidth=Math.random()*3+1;ctx.stroke();
+    }
+    for(let i=0;i<80;i++){
+      ctx.fillStyle=`rgba(${Math.random()>0.3?'15,30,8':'70,110,30'},${Math.random()*0.4+0.1})`;
+      ctx.fillRect(Math.random()*w,Math.random()*h,Math.random()*8+2,Math.random()*4+1);
+    }
+  });
+}
+function grassTexture(){
+  return makeCanvasTexture(512,512,(ctx,w,h)=>{
+    ctx.fillStyle='#1a3a10';ctx.fillRect(0,0,w,h);
+    for(let i=0;i<300;i++){
+      const x=Math.random()*w,y=Math.random()*h;
+      const g=ctx.createRadialGradient(x,y,0,x,y,Math.random()*20+5);
+      g.addColorStop(0,`rgba(${40+Math.random()*30},${90+Math.random()*40},${15+Math.random()*20},0.6)`);
+      g.addColorStop(1,'rgba(0,0,0,0)');ctx.fillStyle=g;ctx.fillRect(x-25,y-25,50,50);
+    }
+    for(let i=0;i<200;i++){
+      const x=Math.random()*w,y=Math.random()*h;
+      ctx.strokeStyle=`rgba(${50+Math.random()*40},${120+Math.random()*60},20,0.5)`;
+      ctx.lineWidth=0.5+Math.random();ctx.beginPath();ctx.moveTo(x,y);
+      ctx.quadraticCurveTo(x+Math.random()*8-4,y-Math.random()*12,x+Math.random()*4-2,y-Math.random()*16-4);
+      ctx.stroke();
+    }
+  });
+}
+function stoneTileTexture(){
+  return makeCanvasTexture(256,256,(ctx,w,h)=>{
+    ctx.fillStyle='#8a7a5a';ctx.fillRect(0,0,w,h);
+    const tw=64,th=64;
+    for(let row=0;row<Math.ceil(h/th);row++){
+      for(let col=0;col<Math.ceil(w/tw);col++){
+        const ox=(row%2)*tw*0.5,x=col*tw+ox,y=row*th;
+        const shade=Math.floor(Math.random()*30-15);
+        ctx.fillStyle=`rgb(${138+shade},${122+shade},${88+shade})`;ctx.fillRect(x+1,y+1,tw-2,th-2);
+        ctx.strokeStyle='rgba(60,50,30,0.6)';ctx.lineWidth=1.5;ctx.strokeRect(x+1,y+1,tw-2,th-2);
+      }
+    }
+  });
+}
+function skyTexture(){
+  return makeCanvasTexture(2048,1024,(ctx,w,h)=>{
+    const g=ctx.createLinearGradient(0,0,0,h);
+    g.addColorStop(0,'#0d2210');g.addColorStop(0.4,'#1a4a1a');
+    g.addColorStop(0.7,'#2d6b2a');g.addColorStop(1,'#4a8c40');
+    ctx.fillStyle=g;ctx.fillRect(0,0,w,h);
+    for(let i=0;i<200;i++){
+      const x=Math.random()*w,y=Math.random()*(h*0.5);
+      ctx.fillStyle=`rgba(255,255,220,${Math.random()*0.8+0.1})`;
+      const s=Math.random()*1.5+0.3;ctx.fillRect(x,y,s,s);
+    }
+  });
+}
+function parchmentTexture(){
+  return makeCanvasTexture(256,256,(ctx,w,h)=>{
+    const g=ctx.createLinearGradient(0,0,w,h);
+    g.addColorStop(0,'#f5e8c0');g.addColorStop(0.5,'#eedca5');g.addColorStop(1,'#e8d090');
+    ctx.fillStyle=g;ctx.fillRect(0,0,w,h);
+    for(let i=0;i<80;i++){
+      ctx.fillStyle=`rgba(${140+Math.random()*40},${100+Math.random()*30},${40+Math.random()*20},${Math.random()*0.12})`;
+      ctx.fillRect(Math.random()*w,Math.random()*h,Math.random()*20+2,Math.random()*2+0.5);
+    }
+    ctx.strokeStyle='rgba(160,120,60,0.3)';ctx.lineWidth=0.5;
+    for(let i=0;i<15;i++){ctx.beginPath();ctx.moveTo(0,i*18+5);ctx.lineTo(w,i*18+5+Math.random()*4-2);ctx.stroke();}
+  });
+}
+function frameTexture(){
+  return makeCanvasTexture(256,256,(ctx,w,h)=>{
+    ctx.fillStyle='#4a2c0a';ctx.fillRect(0,0,w,h);
+    ctx.strokeStyle='rgba(180,140,60,0.8)';ctx.lineWidth=3;ctx.strokeRect(4,4,w-8,h-8);
+    ctx.strokeStyle='rgba(200,160,80,0.4)';ctx.lineWidth=1;ctx.strokeRect(10,10,w-20,h-20);
+  });
+}
+
+// ── SCENE ────────────────────────────────────────────────────────────────────
+function initScene(){
+  scene=new THREE.Scene();
+  scene.fog=new THREE.FogExp2(0x0a1a0a,0.035);
+  renderer=new THREE.WebGLRenderer({antialias:true});
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio,2));
+  renderer.setSize(window.innerWidth,window.innerHeight);
+  renderer.shadowMap.enabled=true;
+  renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+  renderer.toneMapping=THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure=0.8;
+  document.getElementById('canvas-container').appendChild(renderer.domElement);
+  camera=new THREE.PerspectiveCamera(70,window.innerWidth/window.innerHeight,0.1,200);
+  camera.position.set(0,PLAYER_H,5);
+  clock=new THREE.Clock();
+  buildWorld();buildLighting();addForestDetails();addBookFrames();addParticles();
+  window.addEventListener('resize',()=>{
+    camera.aspect=window.innerWidth/window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth,window.innerHeight);
+  });
+  setupControls();
+  animate();
+}
+
+function buildLighting(){
+  scene.add(new THREE.AmbientLight(0x203020,1.2));
+  const sun=new THREE.DirectionalLight(0x80c060,1.5);
+  sun.position.set(10,20,10);sun.castShadow=true;
+  sun.shadow.mapSize.set(2048,2048);
+  sun.shadow.camera.near=0.5;sun.shadow.camera.far=100;
+  sun.shadow.camera.left=-30;sun.shadow.camera.right=30;
+  sun.shadow.camera.top=30;sun.shadow.camera.bottom=-30;
+  scene.add(sun);
+  scene.add(new THREE.DirectionalLight(0x204010,0.4)).position.set(-10,5,-10);
+  const lCols=[0xffcc44,0xffaa22,0xaaddaa];
+  [[6,2.5,0],[-6,2.5,0],[0,2.5,-8],[0,2.5,8]].forEach(([x,y,z],i)=>{
+    const pt=new THREE.PointLight(lCols[i%3],1.5,12);pt.position.set(x,y,z);pt.castShadow=true;scene.add(pt);
+    const m=new THREE.Mesh(new THREE.SphereGeometry(0.1,8,8),new THREE.MeshBasicMaterial({color:lCols[i%3]}));
+    m.position.set(x,y,z);scene.add(m);
+  });
+  scene.add(new THREE.HemisphereLight(0x204010,0x101a08,0.6));
+}
+
+function buildWorld(){
+  // Sky
+  scene.add(new THREE.Mesh(new THREE.SphereGeometry(120,32,16),new THREE.MeshBasicMaterial({map:skyTexture(),side:THREE.BackSide})));
+  // Stone floor
+  const floorMat=new THREE.MeshLambertMaterial({map:stoneTileTexture()});
+  floorMat.map.wrapS=floorMat.map.wrapT=THREE.RepeatWrapping;floorMat.map.repeat.set(8,8);
+  const floor=new THREE.Mesh(new THREE.PlaneGeometry(60,60),floorMat);
+  floor.rotation.x=-Math.PI/2;floor.receiveShadow=true;scene.add(floor);
+  // Grass
+  const grassMat=new THREE.MeshLambertMaterial({map:grassTexture()});
+  grassMat.map.wrapS=grassMat.map.wrapT=THREE.RepeatWrapping;grassMat.map.repeat.set(6,6);
+  const grass=new THREE.Mesh(new THREE.PlaneGeometry(100,100),grassMat);
+  grass.rotation.x=-Math.PI/2;grass.position.y=-0.01;scene.add(grass);
+  buildTreeColumns();buildBranchCeiling();buildShelves();buildReadingArea();
+}
+
+function buildTreeColumns(){
+  const barkMat=new THREE.MeshLambertMaterial({map:barkTexture()});
+  barkMat.map.wrapS=barkMat.map.wrapT=THREE.RepeatWrapping;barkMat.map.repeat.set(1,3);
+  [[-7,0,-10],[-7,0,0],[-7,0,10],[7,0,-10],[7,0,0],[7,0,10],[0,0,-12],[0,0,12]].forEach(([x,y,z])=>{
+    const r=0.5+Math.random()*0.25;
+    const geo=new THREE.CylinderGeometry(r*0.8,r,14,10,6);
+    const pos=geo.attributes.position;
+    for(let i=0;i<pos.count;i++) pos.setX(i,pos.getX(i)+(pos.getY(i)/14)*(Math.random()*0.3-0.15));
+    geo.computeVertexNormals();
+    const m=new THREE.Mesh(geo,barkMat);m.position.set(x,7,z);m.castShadow=true;scene.add(m);
+    addTreeCanopy(x,14,z);
+  });
+}
+function addTreeCanopy(x,y,z){
+  const cols=['#1a4a0a','#2d6a1a','#1e5514','#3a7a20'];
+  for(let i=0;i<4;i++){
+    const r=2+Math.random()*2;
+    const m=new THREE.Mesh(new THREE.SphereGeometry(r,8,6),new THREE.MeshLambertMaterial({color:new THREE.Color(cols[i%cols.length]),transparent:true,opacity:0.9}));
+    m.position.set(x+(Math.random()*3-1.5),y+(Math.random()*2-0.5),z+(Math.random()*3-1.5));m.castShadow=true;scene.add(m);
+  }
+  for(let j=0;j<8;j++){
+    const lm=new THREE.SpriteMaterial({map:makeCanvasTexture(64,64,(ctx,w,h)=>{ctx.clearRect(0,0,w,h);ctx.beginPath();ctx.ellipse(w/2,h/2,w*0.42,h*0.42,0,0,Math.PI*2);ctx.fillStyle=cols[Math.floor(Math.random()*cols.length)];ctx.fill();}),transparent:true,opacity:0.7});
+    const sp=new THREE.Sprite(lm);const s=0.3+Math.random()*0.4;sp.scale.set(s,s,s);
+    sp.position.set(x+(Math.random()*4-2),y-Math.random()*3+1,z+(Math.random()*4-2));scene.add(sp);
+  }
+}
+function buildBranchCeiling(){
+  const bMat=new THREE.MeshLambertMaterial({color:0x2a4a15});
+  for(let i=0;i<18;i++){
+    const x1=(Math.random()-0.5)*16,z1=(Math.random()-0.5)*24,x2=(Math.random()-0.5)*16,z2=(Math.random()-0.5)*24;
+    const curve=new THREE.QuadraticBezierCurve3(new THREE.Vector3(x1,12,z1),new THREE.Vector3((x1+x2)/2,14+Math.random()*2,(z1+z2)/2),new THREE.Vector3(x2,12,z2));
+    const pts=curve.getPoints(18);
+    for(let j=0;j<pts.length-1;j++){
+      const mid=pts[j].clone().add(pts[j+1]).multiplyScalar(0.5);
+      const len=pts[j].distanceTo(pts[j+1]);
+      const m=new THREE.Mesh(new THREE.CylinderGeometry(0.05,0.05,len,5),bMat);
+      m.position.copy(mid);m.lookAt(pts[j+1]);m.rotateX(Math.PI/2);scene.add(m);
+    }
+  }
+}
+function buildShelves(){
+  const sMat=new THREE.MeshLambertMaterial({map:woodTexture()});
+  [{side:'left',x:-8,zFrom:-10,zTo:10},{side:'right',x:8,zFrom:-10,zTo:10},{side:'back',z:-12,xFrom:-6,xTo:6}].forEach(wp=>{
+    for(let row=0;row<4;row++){
+      const y=1.2+row*1.4;
+      if(wp.side==='left'||wp.side==='right'){
+        for(let seg=0;seg<3;seg++){
+          const zC=wp.zFrom+(seg+0.5)*((wp.zTo-wp.zFrom)/3);
+          const sm=new THREE.Mesh(new THREE.BoxGeometry(0.2,0.06,5.5),sMat);
+          sm.position.set(wp.x+(wp.side==='left'?0.5:-0.5),y,zC);sm.castShadow=true;sm.receiveShadow=true;scene.add(sm);
+          addBooks(wp.x+(wp.side==='left'?0.6:-0.6),y+0.04,zC,true,5);
+        }
+      } else {
+        const sm=new THREE.Mesh(new THREE.BoxGeometry(12,0.06,0.2),sMat);
+        sm.position.set(0,y,wp.z+0.35);sm.castShadow=true;sm.receiveShadow=true;scene.add(sm);
+        addBooks(0,y+0.04,wp.z+0.35,false,8);
+      }
+    }
+  });
+}
+function addBooks(cx,y,cz,sideways,count){
+  const bCols=[0x8B2222,0x224488,0x228844,0x886622,0x664488,0xAA4422,0x226666,0x994422];
+  for(let i=0;i<count;i++){
+    const bh=0.7+Math.random()*0.4,bw=0.12+Math.random()*0.06,bd=0.6+Math.random()*0.1;
+    const geo=new THREE.BoxGeometry(sideways?bd:bw,bh,sideways?bw:bd);
+    const m=new THREE.Mesh(geo,new THREE.MeshLambertMaterial({color:bCols[Math.floor(Math.random()*bCols.length)]}));
+    m.rotation.y=Math.random()*0.1-0.05;
+    m.position.set(sideways?cx:cx+(i-count/2)*0.2,y+bh/2,sideways?cz+(i-count/2)*0.2:cz);
+    m.castShadow=true;scene.add(m);
+  }
+}
+function buildReadingArea(){
+  const wMat=new THREE.MeshLambertMaterial({map:woodTexture(true)});
+  const table=new THREE.Mesh(new THREE.BoxGeometry(3,0.1,1.5),wMat);
+  table.position.set(0,0.8,0);table.castShadow=true;table.receiveShadow=true;scene.add(table);
+  [[1.3,0.6],[1.3,-0.6],[-1.3,0.6],[-1.3,-0.6]].forEach(([lx,lz])=>{
+    const m=new THREE.Mesh(new THREE.BoxGeometry(0.08,0.8,0.08),wMat);m.position.set(lx,0.4,lz);scene.add(m);
+  });
+  const page=new THREE.Mesh(new THREE.BoxGeometry(1.2,0.02,0.8),new THREE.MeshLambertMaterial({map:parchmentTexture()}));
+  page.position.set(0,0.86,0);scene.add(page);
+}
+function addForestDetails(){
+  for(let i=0;i<20;i++){
+    const angle=Math.random()*PI2,dist=3+Math.random()*9;
+    const x=Math.cos(angle)*dist,z=Math.sin(angle)*dist;
+    const stemH=0.2+Math.random()*0.3;
+    const stem=new THREE.Mesh(new THREE.CylinderGeometry(0.04,0.07,stemH,6),new THREE.MeshLambertMaterial({color:0xddccaa}));
+    stem.position.set(x,stemH/2,z);scene.add(stem);
+    const capCol=[0xdd4422,0xcc3311,0xff6644][Math.floor(Math.random()*3)];
+    const cap=new THREE.Mesh(new THREE.SphereGeometry(0.14+Math.random()*0.08,8,6,0,PI2,0,Math.PI/2),new THREE.MeshLambertMaterial({color:capCol}));
+    cap.position.set(x,stemH,z);cap.rotation.x=Math.PI;scene.add(cap);
+  }
+}
+function addBookFrames(){
+  const fMat=new THREE.MeshLambertMaterial({map:frameTexture()});
+  const fPos=[
+    {x:-7.4,y:2.5,z:-4,ry:Math.PI/2},{x:-7.4,y:2.5,z:4,ry:Math.PI/2},
+    {x:7.4,y:2.5,z:-4,ry:-Math.PI/2},{x:7.4,y:2.5,z:4,ry:-Math.PI/2},
+    {x:-3,y:2.5,z:-11.4,ry:0},{x:0,y:2.5,z:-11.4,ry:0},
+    {x:3,y:2.5,z:-11.4,ry:0},{x:-7.4,y:2.5,z:0,ry:Math.PI/2},
+  ];
+  fPos.forEach((fp,idx)=>{
+    const frame=new THREE.Mesh(new THREE.BoxGeometry(1.6,1.2,0.05),fMat);
+    frame.position.set(fp.x,fp.y,fp.z);frame.rotation.y=fp.ry;scene.add(frame);
+    const ic=document.createElement('canvas');ic.width=256;ic.height=192;
+    const ictx=ic.getContext('2d');
+    ictx.fillStyle='#1a0f05';ictx.fillRect(0,0,256,192);
+    ictx.fillStyle='rgba(140,110,60,0.35)';ictx.font='14px serif';ictx.textAlign='center';
+    ictx.fillText(`— ${idx+1} —`,128,100);
+    const iTex=new THREE.CanvasTexture(ic);
+    const iMat=new THREE.MeshBasicMaterial({map:iTex});
+    const iMesh=new THREE.Mesh(new THREE.PlaneGeometry(1.3,0.95),iMat);
+    const off=0.033;
+    iMesh.position.set(fp.x+(fp.ry===Math.PI/2?off:(fp.ry===-Math.PI/2?-off:0)),fp.y,fp.z+(fp.ry===0?-off:0));
+    iMesh.rotation.y=fp.ry;scene.add(iMesh);
+    frameObjects.push({mesh:iMesh,mat:iMat,canvas:ic,ctx:ictx,fp,idx,placed:false});
+  });
+}
+function addParticles(){
+  const count=300,geo=new THREE.BufferGeometry(),pos=new Float32Array(count*3);
+  for(let i=0;i<count;i++){pos[i*3]=(Math.random()-0.5)*30;pos[i*3+1]=Math.random()*14;pos[i*3+2]=(Math.random()-0.5)*30;}
+  geo.setAttribute('position',new THREE.BufferAttribute(pos,3));
+  scene.add(new THREE.Points(geo,new THREE.PointsMaterial({color:0xaaddaa,size:0.08,transparent:true,opacity:0.6,sizeAttenuation:true})));
+  window._dustGeo=geo;window._dustTime=0;
+}
+
+// ── CONTROLS (no PointerLock needed) ─────────────────────────────────────────
+function setupControls(){
+  // --- Keyboard ---
+  document.addEventListener('keydown',e=>{
+    if(e.code==='KeyW'||e.code==='ArrowUp')    moveF=true;
+    if(e.code==='KeyS'||e.code==='ArrowDown')  moveB=true;
+    if(e.code==='KeyA'||e.code==='ArrowLeft')  moveL=true;
+    if(e.code==='KeyD'||e.code==='ArrowRight') moveR=true;
+    if(e.code==='ShiftLeft'||e.code==='ShiftRight') isRunning=true;
+    if(e.code==='Space'&&onGround){velocityY=JUMP;onGround=false;e.preventDefault();}
+  });
+  document.addEventListener('keyup',e=>{
+    if(e.code==='KeyW'||e.code==='ArrowUp')    moveF=false;
+    if(e.code==='KeyS'||e.code==='ArrowDown')  moveB=false;
+    if(e.code==='KeyA'||e.code==='ArrowLeft')  moveL=false;
+    if(e.code==='KeyD'||e.code==='ArrowRight') moveR=false;
+    if(e.code==='ShiftLeft'||e.code==='ShiftRight') isRunning=false;
+  });
+
+  // --- Mouse drag to look (works in iframe without PointerLock) ---
+  const container=document.getElementById('canvas-container');
+  container.addEventListener('mousedown',e=>{
+    if(e.target.closest('#ui-panel')||e.target.closest('#joy-wrap')||e.target.closest('#panel-toggle')) return;
+    isDragging=true;lastMouseX=e.clientX;lastMouseY=e.clientY;
+    container.classList.add('dragging');
+  });
+  window.addEventListener('mousemove',e=>{
+    if(!isDragging) return;
+    const dx=e.clientX-lastMouseX,dy=e.clientY-lastMouseY;
+    lastMouseX=e.clientX;lastMouseY=e.clientY;
+    const sens=0.003;
+    yaw-=dx*sens;
+    pitch=Math.max(-Math.PI/2.2,Math.min(Math.PI/2.2,pitch-dy*sens));
+  });
+  window.addEventListener('mouseup',()=>{isDragging=false;container.classList.remove('dragging');});
+
+  // --- Touch drag to look ---
+  let touchStartX=0,touchStartY=0,touchActive=false;
+  container.addEventListener('touchstart',e=>{
+    // Only if not touching UI
+    const t=e.touches[0];
+    if(document.elementFromPoint(t.clientX,t.clientY).closest('#ui-panel,#joy-wrap,#panel-toggle')) return;
+    touchStartX=t.clientX;touchStartY=t.clientY;touchActive=true;
+  },{passive:true});
+  container.addEventListener('touchmove',e=>{
+    if(!touchActive) return;
+    const t=e.touches[0];
+    const dx=t.clientX-touchStartX,dy=t.clientY-touchStartY;
+    touchStartX=t.clientX;touchStartY=t.clientY;
+    const sens=0.004;
+    yaw-=dx*sens;
+    pitch=Math.max(-Math.PI/2.2,Math.min(Math.PI/2.2,pitch-dy*sens));
+  },{passive:true});
+  container.addEventListener('touchend',()=>{touchActive=false;},{passive:true});
+
+  // --- On-screen Joystick ---
+  const joyBase=document.getElementById('joy-base');
+  const joyKnob=document.getElementById('joy-knob');
+  const joyR=55; // max radius
+  let joyId=null;
+
+  function joyMove(cx,cy){
+    const rect=joyBase.getBoundingClientRect();
+    const ox=cx-(rect.left+rect.width/2),oy=cy-(rect.top+rect.height/2);
+    const dist=Math.sqrt(ox*ox+oy*oy);
+    const clamp=Math.min(dist,joyR);
+    const angle=Math.atan2(oy,ox);
+    const kx=Math.cos(angle)*clamp,ky=Math.sin(angle)*clamp;
+    joyKnob.style.transform=`translate(calc(-50% + ${kx}px), calc(-50% + ${ky}px))`;
+    joyDX=kx/joyR;joyDY=ky/joyR;
+  }
+  function joyReset(){joyKnob.style.transform='translate(-50%,-50%)';joyDX=0;joyDY=0;}
+
+  joyBase.addEventListener('touchstart',e=>{e.preventDefault();joyId=e.changedTouches[0].identifier;joyMove(e.changedTouches[0].clientX,e.changedTouches[0].clientY);},{passive:false});
+  joyBase.addEventListener('touchmove',e=>{e.preventDefault();const t=Array.from(e.changedTouches).find(t2=>t2.identifier===joyId);if(t) joyMove(t.clientX,t.clientY);},{passive:false});
+  joyBase.addEventListener('touchend',e=>{e.preventDefault();joyReset();},{passive:false});
+  joyBase.addEventListener('mousedown',e=>{e.preventDefault();joyId='mouse';joyMove(e.clientX,e.clientY);});
+  window.addEventListener('mousemove',e=>{if(joyId==='mouse') joyMove(e.clientX,e.clientY);});
+  window.addEventListener('mouseup',()=>{if(joyId==='mouse'){joyId=null;joyReset();}});
+
+  // --- Action buttons ---
+  const btnJump=document.getElementById('btn-jump');
+  const btnRun=document.getElementById('btn-run');
+  btnJump.addEventListener('pointerdown',()=>{if(onGround){velocityY=JUMP;onGround=false;}});
+  btnRun.addEventListener('pointerdown',()=>{isRunning=true;});
+  btnRun.addEventListener('pointerup',()=>{isRunning=false;});
+  btnRun.addEventListener('pointerleave',()=>{isRunning=false;});
+
+  // --- Drag & drop upload ---
+  const ua=document.getElementById('upload-area');
+  ua.addEventListener('dragover',e=>{e.preventDefault();ua.classList.add('drag-over');});
+  ua.addEventListener('dragleave',()=>ua.classList.remove('drag-over'));
+  ua.addEventListener('drop',e=>{e.preventDefault();ua.classList.remove('drag-over');handleFiles(e.dataTransfer.files);});
+}
+
+// ── IMAGE UPLOAD ──────────────────────────────────────────────────────────────
+function handleFiles(files){
+  Array.from(files).forEach(file=>{
+    if(!file.type.startsWith('image/')) return;
+    const reader=new FileReader();
+    reader.onload=ev=>{
+      const img={src:ev.target.result,name:file.name};
+      uploadedImages.push(img);
+      addPreviewItem(img,uploadedImages.length-1);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+function addPreviewItem(img,idx){
+  const list=document.getElementById('preview-list');
+  const div=document.createElement('div');div.className='preview-item';
+  div.innerHTML=`<img class="preview-thumb" src="${img.src}" alt=""><span class="preview-name">${img.name}</span><button class="preview-place-btn" id="place-btn-${idx}" onclick="placeImage(${idx})">วาง</button>`;
+  list.appendChild(div);
+}
+function placeImage(imgIdx){
+  const img=uploadedImages[imgIdx];if(!img) return;
+  const frame=frameObjects.find(f=>!f.placed);
+  if(!frame){alert('กรอบรูปเต็มแล้ว (8 กรอบ)');return;}
+  const image=new Image();
+  image.onload=()=>{
+    const {ctx,canvas,mat}=frame;
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    ctx.fillStyle='#000';ctx.fillRect(0,0,canvas.width,canvas.height);
+    const scale=Math.min(canvas.width/image.width,canvas.height/image.height);
+    const dw=image.width*scale,dh=image.height*scale;
+    const dx=(canvas.width-dw)/2,dy=(canvas.height-dh)/2;
+    ctx.drawImage(image,dx,dy,dw,dh);
+    ctx.strokeStyle='rgba(160,220,100,0.6)';ctx.lineWidth=4;ctx.strokeRect(dx,dy,dw,dh);
+    mat.map.needsUpdate=true;frame.placed=true;
+    const btn=document.getElementById(`place-btn-${imgIdx}`);
+    if(btn){btn.textContent='✓ วางแล้ว';btn.classList.add('placed');btn.disabled=true;}
+  };
+  image.src=img.src;
+}
+
+// ── ANIMATE ───────────────────────────────────────────────────────────────────
+function animate(){
+  requestAnimationFrame(animate);
+  const dt=Math.min(clock.getDelta(),0.05);
+
+  // Camera rotation
+  camera.rotation.order='YXZ';
+  camera.rotation.y=yaw;
+  camera.rotation.x=pitch;
+  camera.rotation.z=0;
+
+  // Movement (keyboard + joystick combined)
+  const dir=new THREE.Vector3();
+  if(moveF||joyDY<-0.15) dir.z-=moveF?1:Math.abs(joyDY);
+  if(moveB||joyDY>0.15)  dir.z+=moveB?1:Math.abs(joyDY);
+  if(moveL||joyDX<-0.15) dir.x-=moveL?1:Math.abs(joyDX);
+  if(moveR||joyDX>0.15)  dir.x+=moveR?1:Math.abs(joyDX);
+  if(dir.length()>0) dir.normalize().applyEuler(new THREE.Euler(0,yaw,0));
+  const sp=isRunning?RUN_SPEED:SPEED;
+  camera.position.x+=dir.x*sp*dt;
+  camera.position.z+=dir.z*sp*dt;
+
+  // Gravity & jump
+  velocityY+=GRAVITY*dt;
+  camera.position.y+=velocityY*dt;
+  if(camera.position.y<PLAYER_H){camera.position.y=PLAYER_H;velocityY=0;onGround=true;}
+
+  // Room bounds
+  camera.position.x=Math.max(-9,Math.min(9,camera.position.x));
+  camera.position.z=Math.max(-13,Math.min(13,camera.position.z));
+
+  // Dust particles
+  if(window._dustGeo){
+    window._dustTime+=dt;
+    const pos=window._dustGeo.attributes.position;
+    for(let i=0;i<pos.count;i++){
+      let py=pos.getY(i)+0.02*dt;if(py>14) py=0;
+      pos.setY(i,py);pos.setX(i,pos.getX(i)+Math.sin(window._dustTime*0.3+i)*0.003);
+    }
+    pos.needsUpdate=true;
+  }
+
+  renderer.render(scene,camera);
+}
+
+// ── UI ────────────────────────────────────────────────────────────────────────
+function togglePanel(){
+  panelVisible=!panelVisible;
+  document.getElementById('ui-panel').classList.toggle('hidden',!panelVisible);
+  document.getElementById('panel-toggle').textContent=panelVisible?'◀ ซ่อน':'▶ แสดง';
+}
+function enterLibrary(){
+  const ov=document.getElementById('lock-overlay');
+  ov.style.opacity='0';ov.style.pointerEvents='none';
+  setTimeout(()=>{ov.style.display='none';initScene();},600);
+}
+document.getElementById('lock-overlay').style.transition='opacity 0.5s';
+</script>
+</body>
+</html>
